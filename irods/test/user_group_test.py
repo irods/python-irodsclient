@@ -710,6 +710,59 @@ class TestUserAndGroup(unittest.TestCase):
         with open(auth_file, "rb") as f:
             self.assertEqual(auth_file_contents, f.read())
 
+    def test_that_the_in_operator_detects_a_user_among_group_members__issue_847(self):
+        test_user = test_group = None
+        try:
+            test_user = self.sess.users.create('bob', user_type='rodsuser')
+            test_group = self.sess.groups.create('lab')
+
+            # By default, the new user shouldn't be among the new group's members
+            self.assertNotIn(test_user, test_group.members)
+
+            # Add the user as a member and show the "in" operator works for iRODSUser objects.
+            test_group.addmember(test_user.name)
+            self.assertIn(test_user, test_group.members)
+        finally:
+            if test_user:
+                test_user.remove()
+            if test_group:
+                test_group.remove()
+
+    def test_users_distinct_between_zones__issue_843(self):
+        test_zone = local_bob = remote_bob = None
+        try:
+            test_zone = self.sess.zones.create('notMyZone_843', 'remote')
+
+            # Create two users named 'bob', but one is remote.
+            local_bob = self.sess.users.create("bob", user_type='rodsuser' )
+            remote_bob = self.sess.users.create("bob", user_zone=test_zone.name, user_type='rodsuser')
+
+            # Assert the local user can be retrieved and is equal to the local one just created.
+            bob_as_local_user = self.sess.users.get("bob", user_zone=self.sess.zone)
+            self.assertEqual(local_bob, bob_as_local_user)
+
+            # Assert the rmeote user can be retrieved and is equal to the remote one just created.
+            bob_as_remote_user = self.sess.users.get("bob", user_zone=test_zone.name)
+            self.assertEqual(remote_bob, bob_as_remote_user)
+
+            # Omitting user_zone parameter in users.get should still yield the local user.
+            self.assertEqual(
+                bob_as_local_user,
+                self.sess.users.get("bob")
+            )
+
+            # Assert that the two users, local and remote, are distinct.
+            self.assertNotEqual(bob_as_remote_user, bob_as_local_user)
+
+            # Prior to fix of issue #843, this would raise MultipleResultsFound
+            bob_as_group = self.sess.groups.get("bob", self.sess.zone)
+        finally:
+            if local_bob:
+                local_bob.remove()
+            if remote_bob:
+                remote_bob.remove()
+            if test_zone:
+                test_zone.remove()
 
 if __name__ == "__main__":
     # let the tests find the parent irods lib

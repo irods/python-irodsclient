@@ -1,13 +1,17 @@
 #! /usr/bin/env python
 
+import io
+import logging
 import os
 import sys
+import textwrap
 import unittest
+import uuid
 
 from irods.access import ACLOperation, iRODSAccess
 from irods.collection import iRODSCollection
 from irods.column import In, Like
-from irods.exception import UserDoesNotExist
+from irods.exception import CAT_NO_ROWS_FOUND, UserDoesNotExist
 from irods.models import Collection, DataObject, User
 from irods.path import iRODSPath
 from irods.session import iRODSSession
@@ -531,6 +535,52 @@ class TestAccess(unittest.TestCase):
                 group.remove()
             if zone:
                 zone.remove()
+
+    def test_get_maximum_permission_for_path__issue_561(self):
+        user = group = coll = None
+        ses = self.sess
+        query_alias = None
+        try:
+            coll = ses.collections.create('/tempZone/home/public/folder_561')
+            data = ses.data_objects.create('/tempZone/home/public/folder_561/file')
+            user = ses.users.create('bob', 'rodsuser')
+            group = ses.groups.create('lab')
+
+            # Set up test scenario with a new user and group, the group having deliberately higher permission
+            # so as to be able to account for the effect of group membership in the query results.
+            USER_PERM = 'modify_metadata'
+            GROUP_PERM = 'modify_object'
+            test_perms = {user.name: USER_PERM, group.name: GROUP_PERM}
+            for obj in (coll, data):
+                ses.acls.set(iRODSAccess(USER_PERM, obj.path, user.name))
+                ses.acls.set(iRODSAccess(GROUP_PERM, obj.path, group.name))
+
+            for is_member in (False, True):
+                if is_member:
+                    group.addmember(user.name, user.zone)
+                for usr in (user, group):
+                    max_user = usr if usr not in group.members else group
+                    expected_permission = test_perms[max_user.name]
+                    for obj_type, obj in (
+                        ("collection", coll),
+                        ("collection", coll.path),
+                        ("data_object", data),
+                        ("data_object", data.path),
+                    ):
+                        with self.subTest(f"Issue 561 subTest: {is_member=} {usr=} {obj=}"):
+                            permission = ses.acls.get_maximum_permission_for_path(
+                                usr,
+                                **{obj_type: obj},
+                            ).as_string
+                            self.assertEqual(permission, expected_permission)
+        finally:
+            if coll:
+                # Removes test data object as well.
+                coll.remove(force=True, recurse=True)
+            if user:
+                user.remove()
+            if group:
+                group.remove()
 
 
 if __name__ == "__main__":

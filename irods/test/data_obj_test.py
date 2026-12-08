@@ -2961,18 +2961,24 @@ class TestDataObjOps(unittest.TestCase):
 
         prior_ts = datetime.now(timezone.utc) - timedelta(seconds=2)
 
+        data = None
+
+        try:
         # Create a new, uniquely named test data object.
-        data = self.sess.data_objects.create(
-            logical_path := f'{helpers.home_collection(self.sess)}/{unique_name(my_function_name(), datetime.now())}'
-        )
+            data = self.sess.data_objects.create(
+                logical_path := f'{helpers.home_collection(self.sess)}/{unique_name(my_function_name(), datetime.now())}'
+            )
 
-        with data.open('w') as f:
-            data = self.sess.data_objects.get(logical_path)
-            self.assertEqual(data.access_time, data.modify_time)
-            self.assertGreaterEqual(data.access_time, prior_ts)
+            with data.open('w') as f:
+                data = self.sess.data_objects.get(logical_path)
+                self.assertEqual(data.access_time, data.modify_time)
+                self.assertGreaterEqual(data.access_time, prior_ts)
 
-        # Test that access_time is there, and of the right type.
-        self.assertIs(type(data.access_time), datetime)
+            # Test that access_time is there, and of the right type.
+            self.assertIs(type(data.access_time), datetime)
+        finally:
+            if data:
+                data.unlink(force=True)
 
     def test_handling_of_termination_signals_during_multithread_get__issue_722(self):
         from irods.test.modules.test_signal_handling_in_multithread_get import (

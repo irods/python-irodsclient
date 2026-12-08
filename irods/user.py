@@ -10,12 +10,21 @@ class Bad_password_change_parameter(Exception):
 
 
 class iRODSUser:
+    def __hash__(self): return hash((self.name,self.zone))
+
     def remove_quota(self, resource="total"):
         self.manager.remove_quota(self.name, resource=resource)
 
     # TODO: remove this in branch 2.x (#482)
     def set_quota(self, amount, resource="total"):
         self.manager.set_quota(self.name, amount, resource=resource)
+
+    def __eq__(self, other_user):
+        # For the case of (iRODSUser_instance == iRODSGroup_instance), iRODSGroup.__eq__ is the fallback
+        # chosen by the Python interpreter when NotImplemented is returned.
+        if not isinstance(other_user, iRODSUser):
+            return NotImplemented
+        return (self.name, self.zone) == (other_user.name, other_user.zone)
 
     def __init__(self, manager, result=None):
         self.manager = manager
@@ -76,11 +85,22 @@ class iRODSUser:
 class iRODSGroup:
     type = "rodsgroup"
 
+    def __hash__(self): return hash((self.name,self.zone))
+
     def remove_quota(self, resource="total"):
         self.set_quota(amount=0, resource=resource)
 
     def set_quota(self, amount, resource="total"):
         self.manager.set_quota(self.name, amount, resource=resource)
+
+    @property
+    def zone(self):
+        return self.manager.sess.zone
+
+    def __eq__(self, other_group_or_user):
+        if not isinstance(other_group_or_user, (iRODSUser, iRODSGroup)):
+            return NotImplemented
+        return (self.name, self.zone) == (other_group_or_user.name, other_group_or_user.zone)
 
     def __init__(self, manager, result=None):
         self.manager = manager
