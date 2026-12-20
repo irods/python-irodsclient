@@ -48,6 +48,7 @@ script-files = ["irods/prc_write_irodsA.py"]
 include-package-data = true
 
 [tool.setuptools.packages.find]
+include = ["irods*"]
 exclude = ["test_harness*", "dist*"]
 
 [tool.ruff]
