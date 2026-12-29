@@ -3037,6 +3037,17 @@ class TestDataObjOps(unittest.TestCase):
                 if data:
                     data.unlink(force=True)
 
+    def test_failed_open_releases_its_connection__issue_850(self):
+        path = f"{self.coll_path}/no_such_collection/data_object"
+        for allow_redirect in (False, True):
+            for mode in ("r", "w"):
+                with self.subTest(allow_redirect=allow_redirect, mode=mode):
+                    active = len(self.sess.pool.active)
+                    for _ in range(3):
+                        with self.assertRaises(ex.iRODSException):
+                            self.sess.data_objects.open(path, mode, allow_redirect=allow_redirect)
+                    self.assertEqual(len(self.sess.pool.active), active)
+
 
 if __name__ == "__main__":
     # let the tests find the parent irods lib

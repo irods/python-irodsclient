@@ -621,57 +621,63 @@ class DataObjectManager(Manager):
         requested_hierarchy = options.get(kw.RESC_HIER_STR_KW, None)
 
         conn = self.sess.pool.get_connection()
-        redirected_host = ""
+        try:
+            redirected_host = ""
 
-        use_get_rescinfo_apis = False
+            use_get_rescinfo_apis = False
 
-        if callable(allow_redirect):
-            allow_redirect = allow_redirect()
+            if callable(allow_redirect):
+                allow_redirect = allow_redirect()
 
-        if allow_redirect and conn.server_version >= (4, 3, 1):
-            key = "CREATE" if mode[0] in ("w", "a") else "OPEN"
-            message = iRODSMessage(
-                "RODS_API_REQ",
-                msg=make_FileOpenRequest(**{kw.GET_RESOURCE_INFO_OP_TYPE_KW: key}),
-                int_info=api_number["GET_RESOURCE_INFO_FOR_OPERATION_AN"],
-            )
+            if allow_redirect and conn.server_version >= (4, 3, 1):
+                key = "CREATE" if mode[0] in ("w", "a") else "OPEN"
+                message = iRODSMessage(
+                    "RODS_API_REQ",
+                    msg=make_FileOpenRequest(**{kw.GET_RESOURCE_INFO_OP_TYPE_KW: key}),
+                    int_info=api_number["GET_RESOURCE_INFO_FOR_OPERATION_AN"],
+                )
+                conn.send(message)
+                response = conn.recv()
+                msg = response.get_main_message(STR_PI)
+                use_get_rescinfo_apis = True
+
+                # Get the information needed for the redirect
+                _ = json.loads(msg.myStr)
+                redirected_host = _["host"]
+                requested_hierarchy = _["resource_hierarchy"]
+
+            target_zone = list(filter(None, path.split("/")))
+            if target_zone:
+                target_zone = target_zone[0]
+
+            directed_sess = self.sess
+
+            if redirected_host and use_get_rescinfo_apis:
+                # Redirect only if the local zone is being targeted, and if the hostname is changed from the original.
+                if target_zone == self.sess.zone and (self.sess.host != redirected_host):
+                    # This is the actual redirect.
+                    directed_sess = self.sess.clone(host=redirected_host)
+                    returned_values["session"] = directed_sess
+                    conn.release()
+                    conn = directed_sess.pool.get_connection()
+                    logger.debug("redirect_to_host = %s", redirected_host)
+
+            # Restore RESC HIER for DATA_OBJ_OPEN call
+            if requested_hierarchy is not None:
+                options[kw.RESC_HIER_STR_KW] = requested_hierarchy
+            message_body = make_FileOpenRequest()
+
+            # Perform DATA_OBJ_OPEN call
+            message = iRODSMessage("RODS_API_REQ", msg=message_body, int_info=api_number["DATA_OBJ_OPEN_AN"])
             conn.send(message)
-            response = conn.recv()
-            msg = response.get_main_message(STR_PI)
-            use_get_rescinfo_apis = True
+            desc = conn.recv().int_info
 
-            # Get the information needed for the redirect
-            _ = json.loads(msg.myStr)
-            redirected_host = _["host"]
-            requested_hierarchy = _["resource_hierarchy"]
-
-        target_zone = list(filter(None, path.split("/")))
-        if target_zone:
-            target_zone = target_zone[0]
-
-        directed_sess = self.sess
-
-        if redirected_host and use_get_rescinfo_apis:
-            # Redirect only if the local zone is being targeted, and if the hostname is changed from the original.
-            if target_zone == self.sess.zone and (self.sess.host != redirected_host):
-                # This is the actual redirect.
-                directed_sess = self.sess.clone(host=redirected_host)
-                returned_values["session"] = directed_sess
-                conn.release()
-                conn = directed_sess.pool.get_connection()
-                logger.debug("redirect_to_host = %s", redirected_host)
-
-        # Restore RESC HIER for DATA_OBJ_OPEN call
-        if requested_hierarchy is not None:
-            options[kw.RESC_HIER_STR_KW] = requested_hierarchy
-        message_body = make_FileOpenRequest()
-
-        # Perform DATA_OBJ_OPEN call
-        message = iRODSMessage("RODS_API_REQ", msg=message_body, int_info=api_number["DATA_OBJ_OPEN_AN"])
-        conn.send(message)
-        desc = conn.recv().int_info
-
-        raw = iRODSDataObjectFileRaw(conn, desc, finalize_on_close=finalize_on_close, **options)
+            raw = iRODSDataObjectFileRaw(conn, desc, finalize_on_close=finalize_on_close, **options)
+        except BaseException as exc:
+            # There is no file object yet whose close() would release the connection. After an error reported by the
+            # server the connection can be reused; after anything else its state is unknown.
+            conn.release(destroy=not isinstance(exc, ex.iRODSException))
+            raise
         raw.session = directed_sess
 
         (_raw_fd_holder).append(raw)
